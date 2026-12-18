@@ -133,7 +133,8 @@ void test_s64(void) {
       const unsigned_type udivisors[] = {                                                   \
          1, 2, 3, 7, 37, 256, (max_unsigned / 2) + 1, max_unsigned};                        \
       const signed_type sdivisors[] = {                                                     \
-         1, -1, 2, -2, 3, -3, 7, -7, 37, -37, 256, -256, min_signed, max_signed};               \
+         1, -1, 2, -2, 3, -3, 7, -7, 37, -37, 256, -256,                                    \
+         min_signed, min_signed + 1, max_signed - 1, max_signed};                            \
       unsigned_type unums[257] = {max_unsigned, 0, 1};                                      \
       signed_type snums[257] = {min_signed, max_signed, -1, 0, 1};                          \
       for (size_t i = 5; i < 257; ++i) {                                                    \
@@ -150,6 +151,7 @@ void test_s64(void) {
          for (size_t j = 0; j < sizeof(sdivisors) / sizeof(sdivisors[0]); ++j) {            \
             const signed_type d = sdivisors[j];                                             \
             snums[0] = d == -1 ? min_signed + 1 : min_signed;                               \
+            TEST_RVV_ARRAY(s##bits, signed_type, d, snums, count);                          \
             TEST_RVV_ARRAY(s##bits##_branchfree, signed_type, d, snums, count);             \
          }                                                                                  \
       }                                                                                     \
@@ -157,7 +159,8 @@ void test_s64(void) {
 
 static void test_rvv_arrays(void) {
    const uint16_t udivisors[] = {1, 2, 3, 7, 37, 256, 32768, UINT16_MAX};
-   const int16_t sdivisors[] = {1, -1, 2, -2, 3, -3, 7, -7, 37, -37, 256, -256, INT16_MIN, INT16_MAX};
+   const int16_t sdivisors[] = {1, -1, 2, -2, 3, -3, 7, -7, 37, -37, 256, -256,
+                                INT16_MIN, INT16_MIN + 1, INT16_MAX - 1, INT16_MAX};
    const size_t counts[] = {1, 2, 3, 4, 8, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 257};
    uint16_t unsigned_input[257] = {UINT16_MAX, 0, 1};
    int16_t signed_input[257] = {INT16_MIN, INT16_MAX, -1, 0, 1};

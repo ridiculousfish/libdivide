@@ -149,9 +149,9 @@ void divide(uint16_t *array, size_t count, uint16_t divisor)
 }
 ```
 
-The array functions support `u16`, `u32`, `u64` and `s16` in both modes,
-and `s32` and `s64` with branchfree dividers. Each takes its matching
-divider type. The 64-bit functions require the full V extension for vector
+The array functions support `u16`, `u32`, `u64`, `s16`, `s32` and `s64`
+with both regular and branchfree dividers. Each takes its matching divider
+type. The 64-bit functions require the full V extension for vector
 multiply-high. Arrays use the same divisor restrictions as the scalar API,
 including a divisor other than 1 for unsigned branchfree division. In C++
 the functions and types are in namespace `libdivide`. The unsigned array
