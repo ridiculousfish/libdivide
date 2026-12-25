@@ -77,6 +77,44 @@ void test_s16(void) {
    TEST_BODY(int16_t, INT16_MAX, -4003, 4003, PRId16, CONSTANT_OP_NEG_S16)  
 }
 
+static volatile unsigned numerator_calls = 0;
+static volatile uint16_t numerator_value = 7;
+
+static uint16_t next_numerator(void) {
+   ++numerator_calls;
+   return numerator_value;
+}
+
+#define ASSERT_MACRO(cond) \
+   if (!(cond)) { \
+      fprintf(stderr, "Constant macro fail: %s\n", #cond); \
+      exit(EXIT_FAILURE); \
+   }
+
+// The constant division macros must treat an expression numerator as a single
+// operand, and must evaluate it only once.
+void test_constant_macro_args(void) {
+   // volatile keeps the compiler from folding the checks into constants
+   volatile uint16_t u4 = 4;
+   volatile int16_t s4 = 4;
+   printf("Testing constant division macros with expression arguments\n");
+   ASSERT_MACRO(FAST_DIV16U(u4 + u4, 2) == 4)
+   ASSERT_MACRO(FAST_DIV16U(u4 + u4, 3) == 2)
+   ASSERT_MACRO(FAST_DIV16(s4 + s4, 2) == 4)
+   ASSERT_MACRO(FAST_DIV16(s4 + s4, 3) == 2)
+   ASSERT_MACRO(FAST_DIV16_NEG(s4 + s4, 2) == -4)
+   ASSERT_MACRO(FAST_DIV16_NEG(s4 + s4, 3) == -2)
+   ASSERT_MACRO(FAST_MOD16U(u4 + u4, 3) == 2)
+   ASSERT_MACRO(FAST_MOD16U(u4 + u4, 4) == 0)
+
+   numerator_calls = 0;
+   ASSERT_MACRO(FAST_MOD16U(next_numerator(), 3) == 1)
+   ASSERT_MACRO(numerator_calls == 1)
+   numerator_calls = 0;
+   ASSERT_MACRO(FAST_DIV16U(next_numerator(), 3) == 2)
+   ASSERT_MACRO(numerator_calls == 1)
+}
+
 void test_u32(void) {
    uint32_t denom = ((uint32_t)2 << 21) - 19; // Prime - see https://primes.utm.edu/lists/2small/0bit.html
    struct libdivide_u32_t divider = libdivide_u32_gen(denom);
@@ -111,6 +149,7 @@ int main (int argc, char *argv[]) {
    
    test_u16();
    test_s16();
+   test_constant_macro_args();
    test_u32();
    test_s32();
    test_u64();

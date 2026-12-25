@@ -75,7 +75,7 @@
 */
 #define U16_MAGIC(d) CONCAT(CONCAT(U16LD_DENOM_, d), _MAGIC)
 #define U16_MORE(d) CONCAT(CONCAT(U16LD_DENOM_, d), _MORE)
-#define FAST_DIV16U(a, d) (U16_ISPOW2(d) ? a/d : LIB_DIV_NAMESPACE libdivide_u16_do_raw(a, U16_MAGIC(d), U16_MORE(d)))
+#define FAST_DIV16U(a, d) (U16_ISPOW2(d) ? (a)/d : LIB_DIV_NAMESPACE libdivide_u16_do_raw((a), U16_MAGIC(d), U16_MORE(d)))
 
 /*
 * Wrapper for *signed* 16-bit DIVISION by a *POSITIVE* compile time constant. 
@@ -86,7 +86,7 @@
 */
 #define S16_MAGIC(d) CONCAT(CONCAT(S16LD_DENOM_, d), _MAGIC)
 #define S16_MORE(d) CONCAT(CONCAT(S16LD_DENOM_, d), _MORE)
-#define FAST_DIV16(a, d) (S16_ISPOW2(d) ? a/d : LIB_DIV_NAMESPACE libdivide_s16_do_raw(a, S16_MAGIC(d), S16_MORE(d))) 
+#define FAST_DIV16(a, d) (S16_ISPOW2(d) ? (a)/d : LIB_DIV_NAMESPACE libdivide_s16_do_raw((a), S16_MAGIC(d), S16_MORE(d))) 
 
 /*
 * Wrapper for *signed* 16-bit DIVISION by a *NEGATIVE* compile time constant. 
@@ -97,11 +97,19 @@
 */
 #define S16_MAGIC_NEG(d) CONCAT(CONCAT(S16LD_DENOM_MINUS_, d), _MAGIC)
 #define S16_MORE_NEG(d) CONCAT(CONCAT(S16LD_DENOM_MINUS_, d), _MORE)
-#define FAST_DIV16_NEG(a, d) (S16_ISPOW2(d) ? a/-d : LIB_DIV_NAMESPACE libdivide_s16_do_raw(a, S16_MAGIC_NEG(d), S16_MORE_NEG(d))) 
+#define FAST_DIV16_NEG(a, d) (S16_ISPOW2(d) ? (a)/-d : LIB_DIV_NAMESPACE libdivide_s16_do_raw((a), S16_MAGIC_NEG(d), S16_MORE_NEG(d))) 
 
 /*
 * Wrapper for *unsigned* 16-bit MODULUS. The divisor must be a compile time
 * constant. 
 * E.g. FAST_MOD16U(value, 6)
 */
-#define FAST_MOD16U(a, d) (a - (FAST_DIV16U(a, d) * d))
+// The numerator is passed to a function so that it is evaluated only once.
+static LIBDIVIDE_INLINE uint16_t libdivide_fast_mod16u_impl(
+    uint16_t numer, uint16_t denom, int is_pow2, uint16_t magic, uint8_t more) {
+    uint16_t quotient = is_pow2 ? (uint16_t)(numer / denom)
+                                : LIB_DIV_NAMESPACE libdivide_u16_do_raw(numer, magic, more);
+    return (uint16_t)(numer - quotient * denom);
+}
+#define FAST_MOD16U(a, d) \
+    libdivide_fast_mod16u_impl((a), d, U16_ISPOW2(d), U16_MAGIC(d), U16_MORE(d))
