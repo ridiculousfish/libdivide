@@ -2505,6 +2505,23 @@ static LIBDIVIDE_INLINE __m512i libdivide_mullhi_s32_vec512(__m512i a, __m512i b
 
 // Here, y is assumed to contain one 64-bit value repeated.
 static LIBDIVIDE_INLINE __m512i libdivide_mullhi_u64_vec512(__m512i x, __m512i y) {
+#if defined(__AVX512IFMA__)
+    // Exact 64x64 -> high-64 via radix-2^52 IFMA-52 (6 VPMADD52 ops, 0 vector mask constants).
+    // VPMADD52 implicitly masks multiplicand inputs to their low 52 bits.
+    __m512i zero = _mm512_setzero_si512();
+    __m512i x_hi = _mm512_srli_epi64(x, 52);
+    __m512i y_hi = _mm512_srli_epi64(y, 52);
+
+    __m512i mid = _mm512_madd52hi_epu64(zero, x, y);       // floor((x0*y0) / 2^52)
+    mid = _mm512_madd52lo_epu64(mid, x, y_hi);             // + (x0*y1 mod 2^52)
+    mid = _mm512_madd52lo_epu64(mid, x_hi, y);             // + (x1*y0 mod 2^52)
+
+    __m512i hi = _mm512_madd52hi_epu64(zero, x, y_hi);     // floor((x0*y1) / 2^52)
+    hi = _mm512_madd52hi_epu64(hi, x_hi, y);               // + floor((x1*y0) / 2^52)
+    hi = _mm512_madd52lo_epu64(hi, x_hi, y_hi);            // + x1*y1 (< 2^24)
+
+    return _mm512_add_epi64(_mm512_srli_epi64(mid, 12), _mm512_slli_epi64(hi, 40));
+#else
     // see m128i variant for comments.
     __m512i x0y0 = _mm512_mul_epu32(x, y);
     __m512i x0y0_hi = _mm512_srli_epi64(x0y0, 32);
@@ -2524,6 +2541,7 @@ static LIBDIVIDE_INLINE __m512i libdivide_mullhi_u64_vec512(__m512i x, __m512i y
     temp_lo = _mm512_srli_epi64(_mm512_add_epi64(temp_lo, x0y1), 32);
     temp_hi = _mm512_add_epi64(x1y1, temp_hi);
     return _mm512_add_epi64(temp_lo, temp_hi);
+#endif
 }
 
 // y is one 64-bit value repeated.
