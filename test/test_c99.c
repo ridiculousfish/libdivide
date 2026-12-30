@@ -105,6 +105,95 @@ void test_s64(void) {
    TEST_BODY(int64_t, INT64_MAX, denom, divider, PRId64, OP_S64)
 }
 
+#if defined(LIBDIVIDE_RVV) && defined(__riscv_vector)
+
+// Check short, full and partial vector groups, including exact in-place writes.
+#define TEST_RVV_ARRAY(name, type, d, input, count)                                         \
+   do {                                                                                     \
+      const struct libdivide_##name##_t divider = libdivide_##name##_gen(d);                \
+      type result[258];                                                                     \
+      libdivide_##name##_do_array_rvv(NULL, NULL, 0, &divider);                             \
+      result[count] = 123;                                                                  \
+      libdivide_##name##_do_array_rvv(input, result, count, &divider);                      \
+      if (result[count] != 123) abort();                                                    \
+      for (size_t i = 0; i < count; ++i) {                                                  \
+         if (result[i] != (type)(input[i] / d)) abort();                                    \
+         result[i] = input[i];                                                              \
+      }                                                                                     \
+      libdivide_##name##_do_array_rvv(result, result, count, &divider);                     \
+      for (size_t i = 0; i < count; ++i)                                                    \
+         if (result[i] != (type)(input[i] / d)) abort();                                    \
+      if (result[count] != 123) abort();                                                    \
+   } while (0)
+
+#define TEST_RVV_WIDE_ARRAYS(bits, max_unsigned, min_signed, max_signed)                    \
+   do {                                                                                     \
+      typedef uint##bits##_t unsigned_type;                                                 \
+      typedef int##bits##_t signed_type;                                                    \
+      const unsigned_type udivisors[] = {                                                   \
+         1, 2, 3, 7, 37, 256, (max_unsigned / 2) + 1, max_unsigned};                        \
+      const signed_type sdivisors[] = {                                                     \
+         1, -1, 2, -2, 3, -3, 7, -7, 37, -37, 256, -256,                                    \
+         min_signed, min_signed + 1, max_signed - 1, max_signed};                            \
+      unsigned_type unums[257] = {max_unsigned, 0, 1};                                      \
+      signed_type snums[257] = {min_signed, max_signed, -1, 0, 1};                          \
+      for (size_t i = 5; i < 257; ++i) {                                                    \
+         unums[i] = (unsigned_type)(UINT64_C(0x9e3779b97f4a7c15) * i);                      \
+         snums[i] = (signed_type)(UINT64_C(0xd1b54a32d192ed03) * i);                        \
+      }                                                                                     \
+      for (size_t k = 0; k < sizeof(counts) / sizeof(counts[0]); ++k) {                     \
+         const size_t count = counts[k];                                                    \
+         for (size_t j = 0; j < sizeof(udivisors) / sizeof(udivisors[0]); ++j) {            \
+            const unsigned_type d = udivisors[j];                                           \
+            TEST_RVV_ARRAY(u##bits, unsigned_type, d, unums, count);                        \
+            if (d != 1) TEST_RVV_ARRAY(u##bits##_branchfree, unsigned_type, d, unums, count);\
+         }                                                                                  \
+         for (size_t j = 0; j < sizeof(sdivisors) / sizeof(sdivisors[0]); ++j) {            \
+            const signed_type d = sdivisors[j];                                             \
+            snums[0] = d == -1 ? min_signed + 1 : min_signed;                               \
+            TEST_RVV_ARRAY(s##bits, signed_type, d, snums, count);                          \
+            TEST_RVV_ARRAY(s##bits##_branchfree, signed_type, d, snums, count);             \
+         }                                                                                  \
+      }                                                                                     \
+   } while (0)
+
+static void test_rvv_arrays(void) {
+   const uint16_t udivisors[] = {1, 2, 3, 7, 37, 256, 32768, UINT16_MAX};
+   const int16_t sdivisors[] = {1, -1, 2, -2, 3, -3, 7, -7, 37, -37, 256, -256,
+                                INT16_MIN, INT16_MIN + 1, INT16_MAX - 1, INT16_MAX};
+   const size_t counts[] = {1, 2, 3, 4, 8, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 257};
+   uint16_t unsigned_input[257] = {UINT16_MAX, 0, 1};
+   int16_t signed_input[257] = {INT16_MIN, INT16_MAX, -1, 0, 1};
+   for (size_t i = 5; i < 257; ++i) {
+      unsigned_input[i] = (uint16_t)(24989U * i);
+      signed_input[i] = (int16_t)(25303U * i);
+   }
+   for (size_t k = 0; k < sizeof(counts) / sizeof(counts[0]); ++k) {
+      const size_t count = counts[k];
+      for (size_t j = 0; j < sizeof(udivisors) / sizeof(udivisors[0]); ++j) {
+         const uint16_t d = udivisors[j];
+         TEST_RVV_ARRAY(u16, uint16_t, d, unsigned_input, count);
+         if (d != 1) TEST_RVV_ARRAY(u16_branchfree, uint16_t, d, unsigned_input, count);
+      }
+      for (size_t j = 0; j < sizeof(sdivisors) / sizeof(sdivisors[0]); ++j) {
+         const int16_t d = sdivisors[j];
+         signed_input[0] = d == -1 ? INT16_MIN + 1 : INT16_MIN;
+         TEST_RVV_ARRAY(s16, int16_t, d, signed_input, count);
+         TEST_RVV_ARRAY(s16_branchfree, int16_t, d, signed_input, count);
+      }
+   }
+#if __riscv_v_elen >= 32
+   TEST_RVV_WIDE_ARRAYS(32, UINT32_MAX, INT32_MIN, INT32_MAX);
+#endif
+#if defined(__riscv_v)
+   TEST_RVV_WIDE_ARRAYS(64, UINT64_MAX, INT64_MIN, INT64_MAX);
+#endif
+}
+#undef TEST_RVV_WIDE_ARRAYS
+#undef TEST_RVV_ARRAY
+
+#endif
+
 int main (int argc, char *argv[]) { 
    UNUSED(argc);
    UNUSED(argv);
@@ -115,6 +204,9 @@ int main (int argc, char *argv[]) {
    test_s32();
    test_u64();
    test_s64();
+#if defined(LIBDIVIDE_RVV) && defined(__riscv_vector)
+   test_rvv_arrays();
+#endif
 
    return 0;
 }

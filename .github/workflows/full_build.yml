@@ -112,3 +112,28 @@ jobs:
         cmake --build "%output_folder%" --config ${{ matrix.build_type }} && ^
         cd /d "%output_folder%" && ^
         ctest --build-config ${{ matrix.build_type }} --verbose
+
+  RISC-V-RVV:
+    runs-on: ubuntu-24.04
+
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Install RISC-V tools
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc-riscv64-linux-gnu clang-18 qemu-user
+
+    - name: Compile the Zve64x header with Clang
+      run: |
+        printf '#include "libdivide.h"\n' | clang-18 --target=riscv64-unknown-elf -x c \
+          -std=c99 -ffreestanding -Wall -Wextra -Werror -fsyntax-only \
+          -march=rv64gc_zve64x -mabi=lp64d -DLIBDIVIDE_RVV -I. -
+
+    - name: Build and test RVV C99
+      run: |
+        riscv64-linux-gnu-gcc -std=c99 -O2 -Wall -Wextra -Werror -static \
+          -march=rv64gcv -DLIBDIVIDE_RVV -I. test/test_c99.c -o test-c99-rvv
+        for vlen in 128 256 512 1024; do
+          qemu-riscv64 -cpu "rv64,v=true,vlen=$vlen,vext_spec=v1.0" ./test-c99-rvv
+        done

@@ -132,6 +132,31 @@ Note that you need to define one of macros below to enable vector division:
 * ```LIBDIVIDE_SVE```
 * ```LIBDIVIDE_SVE2```
 
+### RISC-V vector arrays
+
+Define `LIBDIVIDE_RVV` when compiling for a target with RVV, for example with
+`-march=rv64gcv -DLIBDIVIDE_RVV`. The array functions take an input buffer,
+an output buffer, an element count, and a prepared divider. The buffers can
+coincide for in-place division, or be disjoint.
+
+```C
+#include "libdivide.h"
+
+void divide(uint16_t *array, size_t count, uint16_t divisor)
+{
+    struct libdivide_u16_t fast_d = libdivide_u16_gen(divisor);
+    libdivide_u16_do_array_rvv(array, array, count, &fast_d);
+}
+```
+
+The array functions support `u16`, `u32`, `u64`, `s16`, `s32` and `s64`
+with both regular and branchfree dividers. Each takes its matching divider
+type. The 64-bit functions require the full V extension for vector
+multiply-high. Arrays use the same divisor restrictions as the scalar API,
+including a divisor other than 1 for unsigned branchfree division. In C++
+the functions and types are in namespace `libdivide`. The unsigned array
+functions may set the RVV rounding mode (`vxrm`).
+
 ## Performance Tips
 
 * If possible use unsigned integer types because libdivide's unsigned division is measurably
