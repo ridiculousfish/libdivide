@@ -363,6 +363,13 @@ if (LIBDIVIDE_BUILD_TESTS)
     add_executable(benchmark test/benchmark.cpp)
     add_executable(benchmark_branchfree test/benchmark_branchfree.cpp)
 
+    # The generated constant tables use C++20 designated initializers.
+    if("cxx_std_20" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+        add_executable(test_constant_fast_div test/test_constant_fast_div.cpp)
+        target_link_libraries(test_constant_fast_div libdivide)
+        target_compile_features(test_constant_fast_div PRIVATE cxx_std_20)
+    endif()
+
     target_link_libraries(tester libdivide Threads::Threads)
     target_link_libraries(test_c99 libdivide)
     target_link_libraries(fast_div_generator libdivide)
@@ -406,6 +413,12 @@ if (LIBDIVIDE_BUILD_TESTS)
     add_test(test_divlu test_divlu)
     add_test(build_test_divlu "${CMAKE_COMMAND}" --build ${CMAKE_BINARY_DIR} --target test_divlu)
     set_tests_properties(test_divlu PROPERTIES DEPENDS "build_test_divlu")
+
+    if(TARGET test_constant_fast_div)
+        add_test(test_constant_fast_div test_constant_fast_div)
+        add_test(build_test_constant_fast_div "${CMAKE_COMMAND}" --build ${CMAKE_BINARY_DIR} --target test_constant_fast_div)
+        set_tests_properties(test_constant_fast_div PROPERTIES DEPENDS "build_test_constant_fast_div")
+    endif()
 
     # Only benchmark in release builds.
     if("${BUILD_TYPE}" MATCHES RELEASE)
