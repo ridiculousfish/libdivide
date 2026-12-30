@@ -72,5 +72,11 @@ namespace libdivide {
       return detail::fast_divide_t<T, divisor, detail::is_power_of_two<T, divisor>::val>::divide(n);
   }
 
+  // Only INT16_MIN itself has a nonzero quotient when divided by INT16_MIN.
+  template <>
+  LIBDIVIDE_INLINE int16_t fast_divide<int16_t, INT16_MIN>(int16_t n) {
+      return n == INT16_MIN;
+  }
+
 }
 #endif
