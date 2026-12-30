@@ -546,6 +546,23 @@ static LIBDIVIDE_INLINE uint32_t libdivide_64_div_32_to_32(
 #endif
 }
 
+#if defined(__riscv) && (__riscv_xlen == 64)
+static LIBDIVIDE_INLINE uint64_t libdivide_correct_u64_quotient_digit(
+    uint64_t den, uint64_t c1, uint64_t c2, uint64_t *qhat) {
+    // c2 - c1 is the partial remainder before correction, modulo 2**64.
+    uint64_t rem = c2 - c1;
+    if (c1 > c2) {
+        rem += den;
+        *qhat -= 1;
+        if (c1 - c2 > den) {
+            rem += den;
+            *qhat -= 1;
+        }
+    }
+    return rem;
+}
+#endif
+
 // libdivide_128_div_64_to_64: divides a 128-bit uint {numhi, numlo} by a 64-bit uint {den}. The
 // result must fit in 64 bits. Returns the quotient directly and the remainder in *r
 static LIBDIVIDE_INLINE uint64_t libdivide_128_div_64_to_64(
@@ -575,9 +592,11 @@ static LIBDIVIDE_INLINE uint64_t libdivide_128_div_64_to_64(
     // The normalization shift factor.
     int shift;
 
+#if !(defined(__riscv) && (__riscv_xlen == 64))
     // Original values used for the remainder computation (before normalizing).
     uint64_t den10 = den;
     uint64_t num10 = numlo;
+#endif
 
     // The high and low digits of our denominator (after normalizing).
     // Also the low 2 digits of our numerator (after normalizing).
@@ -629,11 +648,16 @@ static LIBDIVIDE_INLINE uint64_t libdivide_128_div_64_to_64(
     rhat = numhi % den1;
     c1 = qhat * den0;
     c2 = rhat * b + num1;
+#if defined(__riscv) && (__riscv_xlen == 64)
+    rem = libdivide_correct_u64_quotient_digit(den, c1, c2, &qhat);
+    q1 = (uint32_t)qhat;
+#else
     if (c1 > c2) qhat -= (c1 - c2 > den) ? 2 : 1;
     q1 = (uint32_t)qhat;
 
     // Compute the true (partial) remainder.
     rem = numhi * b + num1 - q1 * den;
+#endif
 
     // We wish to compute q0 = [rem1 rem0 n0] / [d1 d0].
     // Estimate q0 as [rem1 rem0] / [d1] and correct it.
@@ -641,13 +665,22 @@ static LIBDIVIDE_INLINE uint64_t libdivide_128_div_64_to_64(
     rhat = rem % den1;
     c1 = qhat * den0;
     c2 = rhat * b + num0;
+#if defined(__riscv) && (__riscv_xlen == 64)
+    rem = libdivide_correct_u64_quotient_digit(den, c1, c2, &qhat);
+#else
     if (c1 > c2) qhat -= (c1 - c2 > den) ? 2 : 1;
+#endif
     q0 = (uint32_t)qhat;
 
     q = ((uint64_t)q1 << 32) | q0;
 
     // Return remainder if requested.
+#if defined(__riscv) && (__riscv_xlen == 64)
+    // Undo the normalization of the corrected remainder.
+    if (r) *r = rem >> shift;
+#else
     if (r) *r = num10 - q * den10;
+#endif
     return q;
 #endif
 }
@@ -790,6 +823,14 @@ static LIBDIVIDE_INLINE struct libdivide_u16_t libdivide_internal_u16_gen(
         // 1 in its recovery algorithm.
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d - (branchfree != 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        // d is not a power of two, so subtracting one from the power-of-two
+        // dividend preserves the quotient, even when that power needs 33 bits.
+        const uint32_t dividend = UINT32_MAX >> (15 - floor_log_2_d);
+        result.magic = (uint16_t)(1 + dividend / d);
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER);
+#endif
     } else {
         uint8_t more;
         uint16_t rem, proposed_m;
@@ -847,8 +888,16 @@ static LIBDIVIDE_INLINE uint16_t libdivide_u16_do_raw(uint16_t numer, uint16_t m
     } else {
         uint16_t q = libdivide_mullhi_u16(numer, magic);
         if (more & LIBDIVIDE_ADD_MARKER) {
+#if defined(__riscv) && (__riscv_xlen == 64) && !defined(__riscv_vector)
+            // Combine the average and quotient shifts when compiling scalar code.
+            return (uint16_t)(((uint32_t)numer + q) >> (1 + (more & LIBDIVIDE_16_SHIFT_MASK)));
+#elif defined(__riscv) && (__riscv_xlen == 64) && defined(__riscv_vector)
+            uint16_t t = (uint16_t)(((uint32_t)numer + q) >> 1);
+            return t >> (more & LIBDIVIDE_16_SHIFT_MASK);
+#else
             uint16_t t = ((numer - q) >> 1) + q;
             return t >> (more & LIBDIVIDE_16_SHIFT_MASK);
+#endif
         } else {
             // All upper bits are 0,
             // don't need to mask them off.
@@ -864,8 +913,15 @@ static LIBDIVIDE_INLINE uint16_t libdivide_u16_do(uint16_t numer, const struct l
 static LIBDIVIDE_INLINE uint16_t libdivide_u16_branchfree_do(
     uint16_t numer, const struct libdivide_u16_branchfree_t *denom) {
     uint16_t q = libdivide_mullhi_u16(numer, denom->magic);
+#if defined(__riscv) && (__riscv_xlen == 64) && !defined(__riscv_vector)
+    return (uint16_t)(((uint32_t)numer + q) >> (1 + denom->more));
+#elif defined(__riscv) && (__riscv_xlen == 64) && defined(__riscv_vector)
+    uint16_t t = (uint16_t)(((uint32_t)numer + q) >> 1);
+    return t >> denom->more;
+#else
     uint16_t t = ((numer - q) >> 1) + q;
     return t >> denom->more;
+#endif
 }
 
 static LIBDIVIDE_INLINE uint16_t libdivide_u16_recover(const struct libdivide_u16_t *denom) {
@@ -954,6 +1010,14 @@ static LIBDIVIDE_INLINE struct libdivide_u32_t libdivide_internal_u32_gen(
         // 1 in its recovery algorithm.
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d - (branchfree != 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        // d is not a power of two, so subtracting one from the power-of-two
+        // dividend preserves the quotient, even when that power needs 65 bits.
+        const uint64_t dividend = UINT64_MAX >> (31 - floor_log_2_d);
+        result.magic = (uint32_t)(1 + dividend / d);
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER);
+#endif
     } else {
         uint8_t more;
         uint32_t rem, proposed_m;
@@ -1008,8 +1072,12 @@ static LIBDIVIDE_INLINE uint32_t libdivide_u32_do_raw(uint32_t numer, uint32_t m
     } else {
         uint32_t q = libdivide_mullhi_u32(numer, magic);
         if (more & LIBDIVIDE_ADD_MARKER) {
+#if defined(__riscv) && (__riscv_xlen == 64) && !defined(__riscv_vector)
+            return (uint32_t)(((uint64_t)numer + q) >> (1 + (more & LIBDIVIDE_32_SHIFT_MASK)));
+#else
             uint32_t t = ((numer - q) >> 1) + q;
             return t >> (more & LIBDIVIDE_32_SHIFT_MASK);
+#endif
         } else {
             // All upper bits are 0,
             // don't need to mask them off.
@@ -1025,8 +1093,13 @@ static LIBDIVIDE_INLINE uint32_t libdivide_u32_do(uint32_t numer, const struct l
 static LIBDIVIDE_INLINE uint32_t libdivide_u32_branchfree_do(
     uint32_t numer, const struct libdivide_u32_branchfree_t *denom) {
     uint32_t q = libdivide_mullhi_u32(numer, denom->magic);
+#if defined(__riscv) && (__riscv_xlen == 64) && !defined(__riscv_vector)
+    // The sum fits in 33 bits. Combine the average and quotient shifts.
+    return (uint32_t)(((uint64_t)numer + q) >> (1 + denom->more));
+#else
     uint32_t t = ((numer - q) >> 1) + q;
     return t >> denom->more;
+#endif
 }
 
 static LIBDIVIDE_INLINE uint32_t libdivide_u32_recover(const struct libdivide_u32_t *denom) {
@@ -1115,6 +1188,14 @@ static LIBDIVIDE_INLINE struct libdivide_u64_t libdivide_internal_u64_gen(
         // 1 in its recovery algorithm.
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d - (branchfree != 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        // Subtract d from the high word to discard the known top quotient
+        // bit. Unsigned wrap also handles floor_log_2_d == 63.
+        const uint64_t high = (((uint64_t)1 << floor_log_2_d) << 1) - d;
+        result.magic = 1 + libdivide_128_div_64_to_64(high, 0, d, 0);
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER);
+#endif
     } else {
         uint64_t proposed_m, rem;
         uint8_t more;
@@ -1280,6 +1361,23 @@ static LIBDIVIDE_INLINE struct libdivide_s16_t libdivide_internal_s16_gen(
     }
 
     struct libdivide_s16_t result;
+#if defined(__riscv_div) && (__riscv_xlen == 64) && !defined(__riscv_vector)
+    if (branchfree) {
+        const int32_t widened = d;
+        const int32_t negated = -widened;
+        const uint32_t absD = (uint32_t)(widened > negated ? widened : negated);
+        const uint32_t floor_log_2_d = 31 - libdivide_count_leading_zeros32(absD);
+        result.more = (uint8_t)(floor_log_2_d | (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+        if ((absD & (absD - 1)) == 0) {
+            result.magic = 0;
+        } else {
+            const uint32_t dividend = (uint32_t)1 << (16 + floor_log_2_d);
+            result.magic = (int16_t)(1 + dividend / absD);
+            result.more |= LIBDIVIDE_ADD_MARKER;
+        }
+        return result;
+    }
+#endif
 
     // If d is a power of 2, or negative a power of 2, we have to use a shift.
     // This is especially important because the magic algorithm fails for -1.
@@ -1296,6 +1394,14 @@ static LIBDIVIDE_INLINE struct libdivide_s16_t libdivide_internal_s16_gen(
         // Branchfree and normal paths are exactly the same
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d | (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64) && defined(__riscv_vector)
+    } else if (branchfree) {
+        // The full-scale numerator fits in a single RV64 register.
+        const uint32_t dividend = (uint32_t)1 << (16 + floor_log_2_d);
+        result.magic = (int16_t)(1 + dividend / absD);
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER |
+                                (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#endif
     } else {
         LIBDIVIDE_ASSERT(floor_log_2_d >= 1);
 
@@ -1396,7 +1502,12 @@ static LIBDIVIDE_INLINE int16_t libdivide_s16_branchfree_do(int16_t numer, const
     // If q is negative, we want to add either (2**shift)-1 if d is a power of
     // 2, or (2**shift) if it is not a power of 2
     uint16_t is_power_of_2 = (magic == 0);
+#if defined(__riscv) && (__riscv_xlen == 64)
+    // The branchfree multiplier is non-positive, so q and numer have the same sign.
+    uint16_t q_sign = (uint16_t)(numer >> 15);
+#else
     uint16_t q_sign = (uint16_t)(q >> 15);
+#endif
     q += q_sign & (((uint16_t)1 << shift) - is_power_of_2);
 
     // Now arithmetic right shift
@@ -1472,6 +1583,14 @@ static LIBDIVIDE_INLINE struct libdivide_s32_t libdivide_internal_s32_gen(
         // Branchfree and normal paths are exactly the same
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d | (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        // The full-scale numerator fits in a single RV64 register.
+        const uint64_t dividend = (uint64_t)1 << (32 + floor_log_2_d);
+        result.magic = (int32_t)(1 + dividend / absD);
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER |
+                                (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#endif
     } else {
         LIBDIVIDE_ASSERT(floor_log_2_d >= 1);
 
@@ -1534,8 +1653,13 @@ static LIBDIVIDE_INLINE int32_t libdivide_s32_do_raw(int32_t numer, int32_t magi
         uint32_t uq = numer + ((numer >> 31) & mask);
         int32_t q = (int32_t)uq;
         q >>= shift;
+#if defined(__riscv) && (__riscv_xlen == 64)
+        // A loop using one divider can hoist the test and the positive path skips negation.
+        return sign ? (int32_t)(-(uint32_t)q) : q;
+#else
         q = (q ^ sign) - sign;
         return q;
+#endif
     } else {
         uint32_t uq = (uint32_t)libdivide_mullhi_s32(numer, magic);
         if (more & LIBDIVIDE_ADD_MARKER) {
@@ -1569,7 +1693,12 @@ static LIBDIVIDE_INLINE int32_t libdivide_s32_branchfree_do(int32_t numer, const
     // If q is negative, we want to add either (2**shift)-1 if d is a power of
     // 2, or (2**shift) if it is not a power of 2
     uint32_t is_power_of_2 = (magic == 0);
+#if defined(__riscv) && (__riscv_xlen == 64) && !defined(__riscv_vector)
+    // The branchfree multiplier is non-positive, so q and numer have the same sign.
+    uint32_t q_sign = (uint32_t)(numer >> 31);
+#else
     uint32_t q_sign = (uint32_t)(q >> 31);
+#endif
     q += q_sign & (((uint32_t)1 << shift) - is_power_of_2);
 
     // Now arithmetic right shift
@@ -1645,6 +1774,13 @@ static LIBDIVIDE_INLINE struct libdivide_s64_t libdivide_internal_s64_gen(
         // Branchfree and non-branchfree cases are the same
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d | (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        const uint64_t high = (uint64_t)1 << floor_log_2_d;
+        result.magic = (int64_t)(1 + libdivide_128_div_64_to_64(high, 0, absD, 0));
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER |
+                                (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#endif
     } else {
         // the dividend here is 2**(floor_log_2_d + 63), so the low 64 bit word
         // is 0 and the high word is floor_log_2_d - 1
@@ -1708,8 +1844,12 @@ static LIBDIVIDE_INLINE int64_t libdivide_s64_do_raw(int64_t numer, int64_t magi
         q >>= shift;
         // must be arithmetic shift and then sign-extend
         int64_t sign = (int8_t)more >> 7;
+#if defined(__riscv) && (__riscv_xlen == 64)
+        return sign ? (int64_t)(-(uint64_t)q) : q;
+#else
         q = (q ^ sign) - sign;
         return q;
+#endif
     } else {
         uint64_t uq = (uint64_t)libdivide_mullhi_s64(numer, magic);
         if (more & LIBDIVIDE_ADD_MARKER) {
@@ -1743,7 +1883,12 @@ static LIBDIVIDE_INLINE int64_t libdivide_s64_branchfree_do(int64_t numer, const
     // If q is negative, we want to add either (2**shift)-1 if d is a power of
     // 2, or (2**shift) if it is not a power of 2.
     uint64_t is_power_of_2 = (magic == 0);
+#if defined(__riscv) && (__riscv_xlen == 64)
+    // The branchfree multiplier is non-positive, so q and numer have the same sign.
+    uint64_t q_sign = (uint64_t)(numer >> 63);
+#else
     uint64_t q_sign = (uint64_t)(q >> 63);
+#endif
     q += q_sign & (((uint64_t)1 << shift) - is_power_of_2);
 
     // Arithmetic right shift

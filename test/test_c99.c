@@ -105,6 +105,84 @@ void test_s64(void) {
    TEST_BODY(int64_t, INT64_MAX, denom, divider, PRId64, OP_S64)
 }
 
+#if defined(__riscv) && (__riscv_xlen == 64)
+static void test_u32_branchfree_scalar(void) {
+   const uint32_t divisors[] = {2, 3, 7, 37, 256, UINT32_C(1) << 31, UINT32_MAX};
+   const uint32_t numerators[] = {0, 1, 255, 256, UINT32_C(1) << 31, UINT32_MAX};
+   for (size_t j = 0; j < sizeof(divisors) / sizeof(divisors[0]); ++j) {
+      const uint32_t d = divisors[j];
+      const struct libdivide_u32_branchfree_t divider = libdivide_u32_branchfree_gen(d);
+      for (size_t i = 0; i < sizeof(numerators) / sizeof(numerators[0]); ++i) {
+         const uint32_t n = numerators[i];
+         const uint32_t actual = libdivide_u32_branchfree_do(n, &divider);
+         ASSERT_EQUAL(uint32_t, n, d, actual, n / d, PRIu32)
+      }
+   }
+}
+
+static void test_wide_division(void) {
+   const struct {
+      uint64_t hi, lo, den, quotient, remainder;
+   } cases[] = {
+      {0, 1, 1, 1, 0},
+      // The first quotient digit needs one correction.
+      {0x4000000000000000ULL, 1, 0x80000000ffffffffULL,
+       0x7fffffff00000002ULL, 0x7ffffffd00000003ULL},
+      // The first digit needs two corrections after normalization.
+      {0x4000000000000000ULL, 0x8000000000000000ULL, 0x400000007fffffffULL,
+       0xfffffffe00000009ULL, 0x3ffffff980000009ULL},
+      // The second digit needs two corrections.
+      {0x80000000ULL, 1, 0x80000000ffffffffULL, 0xfffffffeULL, 0x2ffffffffULL},
+      {UINT64_MAX, 0, UINT64_MAX, UINT64_MAX, UINT64_MAX},
+      {0, 1, 0, UINT64_MAX, UINT64_MAX},
+   };
+   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+      uint64_t remainder;
+      uint64_t quotient =
+         libdivide_128_div_64_to_64(cases[i].hi, cases[i].lo, cases[i].den, &remainder);
+      if (quotient != cases[i].quotient || remainder != cases[i].remainder) {
+         fprintf(stderr, "Wide division case %zu: got quotient %" PRIu64 " and remainder %" PRIu64 "\n",
+                 i, quotient, remainder);
+         abort();
+      }
+      quotient = libdivide_128_div_64_to_64(cases[i].hi, cases[i].lo, cases[i].den, NULL);
+      if (quotient != cases[i].quotient) {
+         fprintf(stderr, "Wide division case %zu with null remainder: got quotient %" PRIu64 "\n",
+                 i, quotient);
+         abort();
+      }
+   }
+}
+#endif
+
+// Exercise sign correction in the branchfree multiplier and shift paths.
+#define TEST_SIGNED_BRANCHFREE(bits, minimum, maximum)                                     \
+   do {                                                                                    \
+      const int##bits##_t divisors[] = {1, -1, 2, -2, 3, -3, 37, -37, 256, -256,             \
+         minimum, maximum};                                                                \
+      const int##bits##_t numerators[] = {minimum, minimum + 1, -257, -256, -37, -3, -1,   \
+         0, 1, 3, 37, 256, 257, maximum - 1, maximum};                                     \
+      for (size_t j = 0; j < sizeof(divisors) / sizeof(divisors[0]); ++j) {                 \
+         const int##bits##_t d = divisors[j];                                               \
+         const struct libdivide_s##bits##_branchfree_t divider =                            \
+             libdivide_s##bits##_branchfree_gen(d);                                         \
+         for (size_t i = 0; i < sizeof(numerators) / sizeof(numerators[0]); ++i) {           \
+            const int##bits##_t n = numerators[i];                                         \
+            if (n == minimum && d == -1) continue;                                         \
+            const int##bits##_t actual = libdivide_s##bits##_branchfree_do(n, &divider);    \
+            const int##bits##_t expected = n / d;                                          \
+            ASSERT_EQUAL(int##bits##_t, n, d, actual, expected, PRId##bits)                  \
+         }                                                                                 \
+      }                                                                                    \
+   } while (0)
+
+static void test_signed_branchfree(void) {
+   TEST_SIGNED_BRANCHFREE(16, INT16_MIN, INT16_MAX);
+   TEST_SIGNED_BRANCHFREE(32, INT32_MIN, INT32_MAX);
+   TEST_SIGNED_BRANCHFREE(64, INT64_MIN, INT64_MAX);
+}
+#undef TEST_SIGNED_BRANCHFREE
+
 int main (int argc, char *argv[]) { 
    UNUSED(argc);
    UNUSED(argv);
@@ -115,6 +193,11 @@ int main (int argc, char *argv[]) {
    test_s32();
    test_u64();
    test_s64();
+   test_signed_branchfree();
+#if defined(__riscv) && (__riscv_xlen == 64)
+   test_u32_branchfree_scalar();
+   test_wide_division();
+#endif
 
    return 0;
 }
